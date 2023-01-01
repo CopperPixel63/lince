@@ -1,0 +1,164 @@
+# agents-defaults.toml — Default agent configurations for agent-sandbox.
+#
+# Read by: agent-sandbox (Python script) — configures the bwrap jail per agent.
+# Note: lince-dashboard has its own agents-defaults.toml with a different schema
+# (command templates, display settings, status pipes) for the dashboard UI.
+#
+# Each [agents.<name>] section defines how to run a specific AI coding agent
+# inside the bubblewrap sandbox.  Users can override any field in their own
+# config.toml under the same [agents.<name>] key.
+#
+# Fields:
+#   command               (string)       — binary name to execute
+#   default_args          (list[string]) — default CLI arguments
+#   env                   (dict)         — extra environment variables to set
+#   home_ro_dirs          (list[string]) — home subdirs to bind read-only
+#   home_rw_dirs          (list[string]) — home subdirs to bind read-write
+#   bwrap_conflict        (bool)         — agent uses bwrap internally
+#   disable_inner_sandbox_args (list[string]) — args to disable agent's own sandbox
+#
+# Credential Proxy Integration:
+#   When [security].credential_proxy = true, the sandbox automatically maps
+#   known API key env vars to proxy rules.  The following env vars are
+#   recognised and proxied (API key is stripped from the sandbox env):
+#
+#     ANTHROPIC_API_KEY   -> api.anthropic.com        (x-api-key header)
+#     ANTHROPIC_AUTH_TOKEN-> api.anthropic.com        (Authorization: Bearer header)
+#     OPENAI_API_KEY      -> api.openai.com           (Authorization: Bearer header)
+#     GOOGLE_API_KEY      -> googleapis.com            (x-goog-api-key header)
+#     GEMINI_API_KEY      -> googleapis.com            (x-goog-api-key header)
+#
+#   The agent's *_BASE_URL env var is rewritten to point to the local proxy
+#   so the SDK sends requests through the proxy for credential injection.
+
+[agents.claude]
+command = "claude"
+default_args = ["--dangerously-skip-permissions"]
+env = {}
+home_ro_dirs = []
+home_rw_dirs = []
+bwrap_conflict = false
+disable_inner_sandbox_args = []
+
+[agents.codex]
+command = "codex"
+default_args = ["--full-auto"]
+env = {}
+home_ro_dirs = []
+home_rw_dirs = [".codex"]
+bwrap_conflict = true
+disable_inner_sandbox_args = ["--sandbox", "danger-full-access"]
+
+[agents.gemini]
+command = "gemini"
+default_args = []
+# GEMINI_FORCE_FILE_STORAGE: bypass keytar/libsecret/D-Bus for OAuth storage.
+# Inside nono, D-Bus socket is read-only so keytar's test fails.
+# This forces the FileKeychain fallback (~/.gemini/gemini-credentials.json).
+# On first run, credentials migrate from oauth_creds.json automatically.
+env = { GEMINI_API_KEY = "$GEMINI_API_KEY", GEMINI_FORCE_FILE_STORAGE = "true" }
+home_ro_dirs = []
+home_rw_dirs = [".gemini"]
+bwrap_conflict = false
+disable_inner_sandbox_args = []
+
+[agents.aider]
+command = "aider"
+default_args = []
+env = {}
+home_ro_dirs = [".aider"]
+home_rw_dirs = []
+bwrap_conflict = false
+disable_inner_sandbox_args = []
+
+[agents.opencode]
+command = "opencode"
+default_args = []
+env = {}
+home_ro_dirs = [".config/opencode"]
+home_rw_dirs = [".local/share/opencode"]
+bwrap_conflict = false
+disable_inner_sandbox_args = []
+
+[agents.amp]
+command = "amp"
+default_args = []
+env = {}
+home_ro_dirs = [".amplication"]
+home_rw_dirs = []
+bwrap_conflict = false
+disable_inner_sandbox_args = []
+
+[agents.pi]
+command = "pi"
+default_args = []
+home_ro_dirs = []
+home_rw_dirs = [".pi"]
+bwrap_conflict = false
+disable_inner_sandbox_args = []
+# Pi auto-detects providers from env vars (per pi-coding-agent docs/providers.md).
+# Values use $VAR shell expansion against the host env: unset vars resolve to
+# empty strings, so listed providers without a host key are silently inactive.
+[agents.pi.env]
+ANTHROPIC_API_KEY = "$ANTHROPIC_API_KEY"
+ANTHROPIC_BASE_URL = "$ANTHROPIC_BASE_URL"
+OPENAI_API_KEY = "$OPENAI_API_KEY"
+OPENAI_BASE_URL = "$OPENAI_BASE_URL"
+AZURE_OPENAI_API_KEY = "$AZURE_OPENAI_API_KEY"
+AZURE_OPENAI_BASE_URL = "$AZURE_OPENAI_BASE_URL"
+GEMINI_API_KEY = "$GEMINI_API_KEY"
+GOOGLE_CLOUD_PROJECT = "$GOOGLE_CLOUD_PROJECT"
+GOOGLE_CLOUD_LOCATION = "$GOOGLE_CLOUD_LOCATION"
+DEEPSEEK_API_KEY = "$DEEPSEEK_API_KEY"
+MISTRAL_API_KEY = "$MISTRAL_API_KEY"
+GROQ_API_KEY = "$GROQ_API_KEY"
+CEREBRAS_API_KEY = "$CEREBRAS_API_KEY"
+CLOUDFLARE_API_KEY = "$CLOUDFLARE_API_KEY"
+CLOUDFLARE_ACCOUNT_ID = "$CLOUDFLARE_ACCOUNT_ID"
+XAI_API_KEY = "$XAI_API_KEY"
+OPENROUTER_API_KEY = "$OPENROUTER_API_KEY"
+AI_GATEWAY_API_KEY = "$AI_GATEWAY_API_KEY"
+ZAI_API_KEY = "$ZAI_API_KEY"
+OPENCODE_API_KEY = "$OPENCODE_API_KEY"
+FIREWORKS_API_KEY = "$FIREWORKS_API_KEY"
+KIMI_API_KEY = "$KIMI_API_KEY"
+MINIMAX_API_KEY = "$MINIMAX_API_KEY"
+MINIMAX_CN_API_KEY = "$MINIMAX_CN_API_KEY"
+AWS_PROFILE = "$AWS_PROFILE"
+AWS_REGION = "$AWS_REGION"
+AWS_ACCESS_KEY_ID = "$AWS_ACCESS_KEY_ID"
+AWS_SECRET_ACCESS_KEY = "$AWS_SECRET_ACCESS_KEY"
+AWS_SESSION_TOKEN = "$AWS_SESSION_TOKEN"
+AWS_BEARER_TOKEN_BEDROCK = "$AWS_BEARER_TOKEN_BEDROCK"
+AWS_ENDPOINT_URL_BEDROCK_RUNTIME = "$AWS_ENDPOINT_URL_BEDROCK_RUNTIME"
+
+# Raw shell sessions inside the sandbox (gh#91). Useful for quick command
+# execution or file inspection in the project dir without firing up a full
+# coding agent. The dashboard restricts shell agents to sandbox_level=normal —
+# paranoid/permissive aren't offered for shells.
+[agents.bash]
+command = "bash"
+default_args = []
+env = {}
+home_ro_dirs = []
+home_rw_dirs = []
+bwrap_conflict = false
+disable_inner_sandbox_args = []
+
+[agents.zsh]
+command = "zsh"
+default_args = []
+env = {}
+home_ro_dirs = []
+home_rw_dirs = []
+bwrap_conflict = false
+disable_inner_sandbox_args = []
+
+[agents.fish]
+command = "fish"
+default_args = []
+env = {}
+home_ro_dirs = []
+home_rw_dirs = []
+bwrap_conflict = false
+disable_inner_sandbox_args = []

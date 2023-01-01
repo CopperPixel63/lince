@@ -1,0 +1,73 @@
+# Sandbox-policy fragment: claude — paranoid level.
+#
+# Loaded by `agent-sandbox run --sandbox-level paranoid` and deep-merged on
+# top of the user's resolved config. Lists like home_ro_dirs and
+# allow_domains are appended (not replaced).
+#
+# Paranoid means kernel-enforced isolation + ephemeral filesystem:
+#   - scratch_home_dirs / scratch_home_files: per-run ephemeral copies of
+#     ~/.claude and ~/.claude.json (rsync-seeded, bind-mounted, removed
+#     on exit). Real ~/.claude is never touched. This is the same
+#     mechanism codex paranoid uses; both agents now share one code path.
+#     Note: paranoid bypasses the [claude] use_real_config knob entirely
+#     — that knob remains a normal/permissive concern for claude only.
+#   - credential_proxy = true: API keys live on the host keystore/env, never
+#     in the sandbox; the proxy injects them at request time.
+#   - unshare_net = true: the agent runs in a fresh network namespace
+#     (bwrap --unshare-net) with only its own loopback. No route to
+#     anywhere — kernel rejects raw socket connections to attacker.com or
+#     anywhere else. The credential proxy is reached via a unix socket
+#     bind-mounted into the sandbox + an in-sandbox socat bridge that the
+#     agent talks to as plain TCP localhost.
+#   - allow_domains: hosts the proxy is allowed to forward to (whether by
+#     credential injection for known providers, or by pass-through for
+#     extras like pypi.org). Anything else gets 403 from the proxy.
+#
+# To extend paranoid, two options — choose based on scope:
+#
+# Option A — one-off per-user (add to ~/.agent-sandbox/config.toml):
+#
+#   [security]
+#   allow_domains = ["pypi.org", "files.pythonhosted.org"]
+#
+# Option B — named reusable level (create ~/.agent-sandbox/profiles/paranoid-with-ssh.toml):
+#
+#   extends = "paranoid"
+#   [sandbox]
+#   home_ro_dirs = [".ssh"]   # read-only access to SSH keys
+#
+#   Then use:  agent-sandbox run --sandbox-level paranoid-with-ssh
+#
+# home_ro_dirs is append-merged, so .ssh is ADDED on top of whatever
+# the base already exposes — nothing is replaced.
+# See sandbox/profiles/paranoid-with-ssh.toml.example for a starter file.
+
+[agents.claude]
+# Per-run ephemeral copy of ~/.claude (rsync-seeded, bind-mounted,
+# removed on exit). Mirrors codex paranoid.
+scratch_home_dirs = [".claude"]
+# ~/.claude.json is a sibling file, not a directory — it gets the same
+# ephemeral treatment via the companion scratch_home_files mechanism.
+scratch_home_files = [".claude.json"]
+
+[env.extra]
+# Auto-pick the user's host Anthropic credential so the credential proxy
+# has something to inject without requiring `-P someprofile` or a manual
+# entry in the user's [env.extra]. Both forms are recognized — whichever
+# is set in the host env wins; the unset one expands to empty and is
+# silently dropped by the proxy rule collector.
+ANTHROPIC_API_KEY = "$ANTHROPIC_API_KEY"
+ANTHROPIC_AUTH_TOKEN = "$ANTHROPIC_AUTH_TOKEN"
+
+[security]
+credential_proxy = true
+unshare_net = true
+# allow_domains lists EXTRA hosts the agent can reach via the proxy, on
+# top of the domains already covered by credential rules
+# (api.anthropic.com is auto-included because we have an Anthropic
+# credential rule — no need to repeat it here). Empty by default.
+# Extend in your own ~/.agent-sandbox/config.toml — the lists are
+# append-merged:
+#   [security]
+#   allow_domains = ["pypi.org", "files.pythonhosted.org"]
+allow_domains = []

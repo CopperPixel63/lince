@@ -1,0 +1,435 @@
+# Default agent type configurations for lince-dashboard.
+#
+# Read by: lince-dashboard WASM plugin — defines how to spawn, display, and
+# monitor each agent type in the TUI. Different schema from sandbox's
+# agents-defaults.toml (which configures the bwrap jail per agent).
+#
+# Each [agents.<name>] section defines an agent type. Users can override any
+# agent type by adding [agents.<name>] sections to their config.toml.
+#
+# Command templates support placeholders:
+#   {agent_id}    - unique agent identifier (e.g. "agent-1")
+#   {project_dir} - project directory path
+#   {provider}    - provider name (env-var bundle: anthropic / vertex / zai / ...)
+#   {profile}     - legacy alias for {provider}, kept for back-compat (gh#81)
+#
+# Note: there are TWO orthogonal axes that historically shared the word
+# "profile":
+#   * sandbox profile = isolation level (paranoid / normal / permissive),
+#     selected via the `sandbox_level` field below.
+#   * provider = env-var bundle (Anthropic vs Vertex vs Z.ai vs ...),
+#     selected via the `providers` field below and the wizard's "Provider" step.
+# These are independent — you can run e.g. `paranoid + zai`. See gh#81.
+#
+# Sandbox model (claude, codex, gemini, opencode, pi):
+#   - sandbox_backend = "bwrap" | "nono" | "seatbelt"  (default per OS)
+#   - sandbox_level   = "paranoid" | "normal" | "permissive" | <custom>
+# When sandbox_level is set, the plugin synthesizes the launch command from
+# (agent_type, backend, level) — the `command` field below is then ignored
+# but kept for legacy/no-level fallback. See:
+#   docs/documentation/dashboard/sandbox-levels.md
+#   https://lince.sh/documentation/#/dashboard/sandbox-levels
+#
+# sandbox_level here is the *default selection* in the wizard's SandboxLevel
+# step. Users can override it per-spawn via the [N] wizard — no need to
+# maintain separate paranoid/permissive agent-type entries any more.
+#
+# Custom sandbox levels are auto-discovered by the wizard — drop a profile
+# file under one of these paths and it will appear in the SandboxLevel step:
+#   - nono backend (always agent-specific):
+#       ~/.config/nono/profiles/lince-<agent>-<level>.json
+#       (e.g. lince-claude-strict.json adds "strict" for claude only)
+#   - agent-sandbox backend (either form is supported):
+#       ~/.agent-sandbox/profiles/<agent>-<level>.toml   (agent-specific)
+#       ~/.agent-sandbox/profiles/<level>.toml           (applies to all agents)
+# The shipped defaults paranoid/normal/permissive always appear regardless of
+# what's on disk.
+#
+# Alternative paranoid / permissive variants in `agents-template.toml`
+# (sibling file, NOT loaded by the dashboard) are now redundant with the
+# wizard. They continue to work if already present in config.toml, but
+# new installs need only this file.
+
+[agents.claude]
+# Legacy fallback command — ignored when sandbox_level is set (the plugin
+# synthesizes the actual command from sandbox_backend + sandbox_level).
+command = ["agent-sandbox", "run", "-p", "{project_dir}", "--id", "{agent_id}"]
+pane_title_pattern = "agent-sandbox"
+status_pipe_name = "claude-status"
+display_name = "Claude Code"
+short_label = "CLA"
+# Color follows the sandbox-level gradient (basic ANSI palette):
+#   paranoid=green, normal=blue, permissive=yellow, unsandboxed=red
+# The same palette drives the per-pane title indicator and the "N" wizard's
+# Provider step when the provider name happens to match a level keyword
+# (gh#63). Override via [dashboard.sandbox_colors] in
+# ~/.config/lince-dashboard/config.toml — see docs/documentation/dashboard/
+# sandbox-levels.md §1.1.
+color = "blue"
+sandboxed = true
+has_native_hooks = true
+home_ro_dirs = ["~/.claude/"]
+providers = ["__discover__"]
+sandbox_level = "normal"          # paranoid | normal | permissive (or custom; see docs)
+# sandbox_backend defaults to "agent-sandbox" (bwrap) on Linux, "seatbelt" on macOS.
+# Uncomment to force a specific backend (overrides the OS default):
+# sandbox_backend = "seatbelt"
+# See LINCE-118 / LINCE-122. Canonical values: running | input | permission | stopped.
+[agents.claude.event_map]
+PreToolUse = "running"
+PostToolUse = "running"
+SessionStart = "input"
+UserPromptSubmit = "running"
+# Claude's `Stop` hook fires when the assistant finishes a turn and the
+# prompt returns to the user — NOT when the process exits. Map it to
+# `input`. Actual process termination is detected by the dashboard's
+# pane-exit reconciliation (agent.rs), not by a hook event.
+Stop = "input"
+idle_prompt = "input"
+permission_prompt = "permission"
+
+[agents.claude-unsandboxed]
+command = ["claude"]
+pane_title_pattern = "claude"
+status_pipe_name = "claude-status"
+display_name = "Claude Code (unsandboxed)"
+short_label = "CLU"
+color = "red"
+sandboxed = false
+has_native_hooks = true
+providers = ["__discover__"]
+
+[agents.claude-unsandboxed.event_map]
+PreToolUse = "running"
+PostToolUse = "running"
+SessionStart = "input"
+UserPromptSubmit = "running"
+# See [agents.claude.event_map] above for the Stop = "input" rationale.
+Stop = "input"
+idle_prompt = "input"
+permission_prompt = "permission"
+
+[agents.codex]
+# Legacy fallback command — ignored when sandbox_level is set.
+command = ["agent-sandbox", "run", "-p", "{project_dir}", "--id", "{agent_id}", "--agent", "codex"]
+pane_title_pattern = "agent-sandbox"
+status_pipe_name = "lince-status"
+display_name = "OpenAI Codex"
+short_label = "CDX"
+color = "cyan"
+sandboxed = true
+has_native_hooks = true
+# Disables codex's own --sandbox so it doesn't fight ours.
+bwrap_conflict = true
+disable_inner_sandbox_args = ["--sandbox", "danger-full-access"]
+home_ro_dirs = ["~/.codex/"]
+providers = ["__discover__"]
+sandbox_level = "normal"          # paranoid | normal | permissive (or custom; see docs)
+# sandbox_backend defaults to bwrap on Linux, seatbelt on macOS. Uncomment to override:
+# sandbox_backend = "seatbelt"
+
+[agents.codex.env_vars]
+OPENAI_API_KEY = "$OPENAI_API_KEY"
+
+# Native hook events emitted by codex-status-hook.sh → canonical AgentStatus.
+# Codex notify currently fires on turn completion; the hook forwards the
+# payload's `type` field (typically "agent-turn-complete") as the native event,
+# falling back to "turn_complete" if missing. Both map to "input" (waiting
+# for the user's next prompt). See LINCE-118 / LINCE-122.
+[agents.codex.event_map]
+"agent-turn-complete" = "input"
+turn_complete = "input"
+
+[agents.codex-unsandboxed]
+command = ["codex", "--full-auto"]
+pane_title_pattern = "codex"
+status_pipe_name = "lince-status"
+display_name = "OpenAI Codex (unsandboxed)"
+short_label = "CDU"
+color = "red"
+sandboxed = false
+has_native_hooks = true
+bwrap_conflict = false
+providers = ["__discover__"]
+
+[agents.codex-unsandboxed.env_vars]
+OPENAI_API_KEY = "$OPENAI_API_KEY"
+
+[agents.codex-unsandboxed.event_map]
+"agent-turn-complete" = "input"
+turn_complete = "input"
+
+[agents.gemini]
+# Legacy fallback command — ignored when sandbox_level is set.
+command = ["agent-sandbox", "run", "-p", "{project_dir}", "--id", "{agent_id}", "--agent", "gemini"]
+pane_title_pattern = "agent-sandbox"
+status_pipe_name = "lince-status"
+display_name = "Google Gemini CLI"
+short_label = "GEM"
+color = "blue"
+sandboxed = true
+has_native_hooks = false
+bwrap_conflict = false
+disable_inner_sandbox_args = []
+home_ro_dirs = ["~/.gemini/"]
+providers = ["__discover__"]
+sandbox_level = "normal"          # paranoid | normal | permissive (or custom; see docs)
+# sandbox_backend defaults to bwrap on Linux, seatbelt on macOS. Uncomment to override:
+# sandbox_backend = "seatbelt"
+
+[agents.gemini.env_vars]
+GEMINI_API_KEY = "$GEMINI_API_KEY"
+
+[agents.gemini-unsandboxed]
+command = ["gemini"]
+pane_title_pattern = "gemini"
+status_pipe_name = "lince-status"
+display_name = "Google Gemini CLI (unsandboxed)"
+short_label = "GEU"
+color = "red"
+sandboxed = false
+has_native_hooks = false
+disable_inner_sandbox_args = []
+providers = ["__discover__"]
+
+[agents.gemini-unsandboxed.env_vars]
+GEMINI_API_KEY = "$GEMINI_API_KEY"
+
+[agents.opencode]
+# Legacy fallback command — ignored when sandbox_level is set.
+command = ["agent-sandbox", "run", "-p", "{project_dir}", "--id", "{agent_id}", "--agent", "opencode"]
+pane_title_pattern = "agent-sandbox"
+status_pipe_name = "lince-status"
+display_name = "OpenCode"
+short_label = "OPC"
+color = "blue"
+sandboxed = true
+has_native_hooks = true
+bwrap_conflict = false
+disable_inner_sandbox_args = []
+home_ro_dirs = ["~/.config/opencode/"]
+providers = ["__discover__"]
+sandbox_level = "normal"          # paranoid | normal | permissive (or custom; see docs)
+# sandbox_backend defaults to bwrap on Linux, seatbelt on macOS. Uncomment to override:
+# sandbox_backend = "seatbelt"
+
+# Native hook events emitted by opencode-status-hook.js → canonical AgentStatus.
+# The plugin reports the raw OpenCode event.type, plus a busy/idle sub-state
+# for session.status. See LINCE-118 / LINCE-122.
+[agents.opencode.event_map]
+"session.created" = "input"
+"session.status.busy" = "running"
+"session.status.idle" = "input"
+"session.idle" = "input"
+"session.deleted" = "stopped"
+
+[agents.opencode-unsandboxed]
+command = ["opencode"]
+pane_title_pattern = "opencode"
+status_pipe_name = "lince-status"
+display_name = "OpenCode (unsandboxed)"
+short_label = "OPU"
+color = "red"
+sandboxed = false
+has_native_hooks = true
+home_ro_dirs = ["~/.config/opencode/"]
+providers = ["__discover__"]
+
+[agents.opencode-unsandboxed.event_map]
+"session.created" = "input"
+"session.status.busy" = "running"
+"session.status.idle" = "input"
+"session.idle" = "input"
+"session.deleted" = "stopped"
+
+[agents.pi]
+# Legacy fallback command — ignored when sandbox_level is set.
+command = ["agent-sandbox", "run", "-p", "{project_dir}", "--id", "{agent_id}", "--agent", "pi"]
+pane_title_pattern = "agent-sandbox"
+status_pipe_name = "lince-status"
+display_name = "Pi"
+short_label = "PI "
+color = "blue"
+sandboxed = true
+has_native_hooks = true
+bwrap_conflict = false
+disable_inner_sandbox_args = []
+home_ro_dirs = ["~/.pi/"]
+providers = ["__discover__"]
+sandbox_level = "normal"          # paranoid | normal | permissive (or custom; see docs)
+# sandbox_backend defaults to bwrap on Linux, seatbelt on macOS. Uncomment to override:
+# sandbox_backend = "seatbelt"
+
+# Pi multi-provider note: `lince-pi-paranoid.json` only allowlists the
+# providers nono knows about (anthropic, openai, gemini). For other
+# providers (mistral, groq, deepseek, AWS Bedrock, ...) ship a custom
+# level: copy the JSON to ~/.config/nono/profiles/lince-pi-<custom>.json,
+# extend `network.allow_domain` + `environment.passthrough`, then set
+# `sandbox_level = "<custom>"` here. See sandbox-levels.md.
+
+# Native hook events emitted by lince-pi-hook.ts → canonical AgentStatus.
+# See LINCE-118 / LINCE-122.
+[agents.pi.event_map]
+session_start = "input"
+turn_start = "running"
+tool_call = "running"
+turn_end = "input"
+session_shutdown = "stopped"
+
+[agents.pi.env_vars]
+ANTHROPIC_API_KEY = "$ANTHROPIC_API_KEY"
+ANTHROPIC_BASE_URL = "$ANTHROPIC_BASE_URL"
+OPENAI_API_KEY = "$OPENAI_API_KEY"
+OPENAI_BASE_URL = "$OPENAI_BASE_URL"
+AZURE_OPENAI_API_KEY = "$AZURE_OPENAI_API_KEY"
+AZURE_OPENAI_BASE_URL = "$AZURE_OPENAI_BASE_URL"
+GEMINI_API_KEY = "$GEMINI_API_KEY"
+GOOGLE_CLOUD_PROJECT = "$GOOGLE_CLOUD_PROJECT"
+GOOGLE_CLOUD_LOCATION = "$GOOGLE_CLOUD_LOCATION"
+DEEPSEEK_API_KEY = "$DEEPSEEK_API_KEY"
+MISTRAL_API_KEY = "$MISTRAL_API_KEY"
+GROQ_API_KEY = "$GROQ_API_KEY"
+CEREBRAS_API_KEY = "$CEREBRAS_API_KEY"
+CLOUDFLARE_API_KEY = "$CLOUDFLARE_API_KEY"
+CLOUDFLARE_ACCOUNT_ID = "$CLOUDFLARE_ACCOUNT_ID"
+XAI_API_KEY = "$XAI_API_KEY"
+OPENROUTER_API_KEY = "$OPENROUTER_API_KEY"
+AI_GATEWAY_API_KEY = "$AI_GATEWAY_API_KEY"
+ZAI_API_KEY = "$ZAI_API_KEY"
+OPENCODE_API_KEY = "$OPENCODE_API_KEY"
+FIREWORKS_API_KEY = "$FIREWORKS_API_KEY"
+KIMI_API_KEY = "$KIMI_API_KEY"
+MINIMAX_API_KEY = "$MINIMAX_API_KEY"
+MINIMAX_CN_API_KEY = "$MINIMAX_CN_API_KEY"
+AWS_PROFILE = "$AWS_PROFILE"
+AWS_REGION = "$AWS_REGION"
+AWS_ACCESS_KEY_ID = "$AWS_ACCESS_KEY_ID"
+AWS_SECRET_ACCESS_KEY = "$AWS_SECRET_ACCESS_KEY"
+AWS_SESSION_TOKEN = "$AWS_SESSION_TOKEN"
+AWS_BEARER_TOKEN_BEDROCK = "$AWS_BEARER_TOKEN_BEDROCK"
+AWS_ENDPOINT_URL_BEDROCK_RUNTIME = "$AWS_ENDPOINT_URL_BEDROCK_RUNTIME"
+
+[agents.pi-unsandboxed]
+command = ["pi"]
+pane_title_pattern = "pi"
+status_pipe_name = "lince-status"
+display_name = "Pi (unsandboxed)"
+short_label = "PIU"
+color = "red"
+sandboxed = false
+has_native_hooks = true
+providers = ["__discover__"]
+
+[agents.pi-unsandboxed.env_vars]
+ANTHROPIC_API_KEY = "$ANTHROPIC_API_KEY"
+ANTHROPIC_BASE_URL = "$ANTHROPIC_BASE_URL"
+OPENAI_API_KEY = "$OPENAI_API_KEY"
+OPENAI_BASE_URL = "$OPENAI_BASE_URL"
+AZURE_OPENAI_API_KEY = "$AZURE_OPENAI_API_KEY"
+AZURE_OPENAI_BASE_URL = "$AZURE_OPENAI_BASE_URL"
+GEMINI_API_KEY = "$GEMINI_API_KEY"
+GOOGLE_CLOUD_PROJECT = "$GOOGLE_CLOUD_PROJECT"
+GOOGLE_CLOUD_LOCATION = "$GOOGLE_CLOUD_LOCATION"
+DEEPSEEK_API_KEY = "$DEEPSEEK_API_KEY"
+MISTRAL_API_KEY = "$MISTRAL_API_KEY"
+GROQ_API_KEY = "$GROQ_API_KEY"
+CEREBRAS_API_KEY = "$CEREBRAS_API_KEY"
+CLOUDFLARE_API_KEY = "$CLOUDFLARE_API_KEY"
+CLOUDFLARE_ACCOUNT_ID = "$CLOUDFLARE_ACCOUNT_ID"
+XAI_API_KEY = "$XAI_API_KEY"
+OPENROUTER_API_KEY = "$OPENROUTER_API_KEY"
+AI_GATEWAY_API_KEY = "$AI_GATEWAY_API_KEY"
+ZAI_API_KEY = "$ZAI_API_KEY"
+OPENCODE_API_KEY = "$OPENCODE_API_KEY"
+FIREWORKS_API_KEY = "$FIREWORKS_API_KEY"
+KIMI_API_KEY = "$KIMI_API_KEY"
+MINIMAX_API_KEY = "$MINIMAX_API_KEY"
+MINIMAX_CN_API_KEY = "$MINIMAX_CN_API_KEY"
+AWS_PROFILE = "$AWS_PROFILE"
+AWS_REGION = "$AWS_REGION"
+AWS_ACCESS_KEY_ID = "$AWS_ACCESS_KEY_ID"
+AWS_SECRET_ACCESS_KEY = "$AWS_SECRET_ACCESS_KEY"
+AWS_SESSION_TOKEN = "$AWS_SESSION_TOKEN"
+AWS_BEARER_TOKEN_BEDROCK = "$AWS_BEARER_TOKEN_BEDROCK"
+AWS_ENDPOINT_URL_BEDROCK_RUNTIME = "$AWS_ENDPOINT_URL_BEDROCK_RUNTIME"
+
+[agents.pi-unsandboxed.event_map]
+session_start = "input"
+turn_start = "running"
+tool_call = "running"
+turn_end = "input"
+session_shutdown = "stopped"
+
+# Raw shell agents (gh#91). Pinned to sandbox_level=normal, no providers.
+# See docs/documentation/dashboard/agent-examples.md §"Shell Agents".
+[agents.bash]
+command = ["agent-sandbox", "run", "-p", "{project_dir}", "--id", "{agent_id}", "--agent", "bash"]
+pane_title_pattern = "agent-sandbox"
+status_pipe_name = "lince-status"
+display_name = "Bash Shell"
+short_label = "BSH"
+color = "blue"
+sandboxed = true
+has_native_hooks = false
+providers = []
+sandbox_level = "normal"
+sandbox_levels = ["normal"]
+
+[agents.bash-unsandboxed]
+command = ["bash"]
+pane_title_pattern = "bash"
+status_pipe_name = "lince-status"
+display_name = "Bash Shell (unsandboxed)"
+short_label = "BSU"
+color = "red"
+sandboxed = false
+has_native_hooks = false
+providers = []
+
+[agents.zsh]
+command = ["agent-sandbox", "run", "-p", "{project_dir}", "--id", "{agent_id}", "--agent", "zsh"]
+pane_title_pattern = "agent-sandbox"
+status_pipe_name = "lince-status"
+display_name = "Zsh Shell"
+short_label = "ZSH"
+color = "blue"
+sandboxed = true
+has_native_hooks = false
+providers = []
+sandbox_level = "normal"
+sandbox_levels = ["normal"]
+
+[agents.zsh-unsandboxed]
+command = ["zsh"]
+pane_title_pattern = "zsh"
+status_pipe_name = "lince-status"
+display_name = "Zsh Shell (unsandboxed)"
+short_label = "ZSU"
+color = "red"
+sandboxed = false
+has_native_hooks = false
+providers = []
+
+[agents.fish]
+command = ["agent-sandbox", "run", "-p", "{project_dir}", "--id", "{agent_id}", "--agent", "fish"]
+pane_title_pattern = "agent-sandbox"
+status_pipe_name = "lince-status"
+display_name = "Fish Shell"
+short_label = "FSH"
+color = "blue"
+sandboxed = true
+has_native_hooks = false
+providers = []
+sandbox_level = "normal"
+sandbox_levels = ["normal"]
+
+[agents.fish-unsandboxed]
+command = ["fish"]
+pane_title_pattern = "fish"
+status_pipe_name = "lince-status"
+display_name = "Fish Shell (unsandboxed)"
+short_label = "FSU"
+color = "red"
+sandboxed = false
+has_native_hooks = false
+providers = []

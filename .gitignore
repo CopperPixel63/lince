@@ -1,0 +1,30 @@
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+uv.lock
+.claude/
+.agent-sandbox/
+.pi/
+.serena
+
+# Rust build artifacts
+target/
+lince-dashboard/plugin/lince-dashboard.wasm
+**/*.rs.bk
+*.pdb
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+
+
+#Lince dashboard files
+.lince-dashboard

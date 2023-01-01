@@ -1,0 +1,55 @@
+# Sandbox-policy fragment: claude — permissive level.
+#
+# Loaded by `agent-sandbox run --sandbox-level permissive` and deep-merged
+# on top of the user's resolved config. Lists like home_ro_dirs and
+# allow_domains are appended (not replaced).
+#
+# Permissive opens up github + the gh CLI's filesystem footprint and lets
+# the agent talk to the network directly. The threat model is "trusted
+# agent that needs broader access, not adversarial":
+#   - credential_proxy = false: the agent reads API keys directly from the
+#     env. No proxy interception, no allowlist enforcement on the host.
+#   - unshare_net is left at its default (off): no kernel-level network
+#     isolation either. allow_domains is therefore moot here and is kept
+#     only as documentation of which hosts the gh CLI typically reaches.
+#   - block_git_push stays on: we expect the user to use `gh` (with a
+#     fine-grained token) for any push-style operations, not raw git.
+#
+# To get credential-injection without keys in the sandbox env, opt back in
+# explicitly in your own config (deep-merged on top of this fragment):
+#
+#   [security]
+#   credential_proxy = true
+
+[sandbox]
+# NOTE: ~/.cache is intentionally NOT exposed read-only here. claude-cli
+# writes per-project state to ~/.cache/claude-cli-nodejs/<project>/ at
+# startup; an RO bind on ~/.cache makes that write fail and claude-cli
+# exits silently from its TUI alt-screen, leaving the dashboard with a
+# bare "exit 1". Tool-specific caches (cargo, npm, uv, go) are exposed
+# via persist_toolchains, so a blanket ~/.cache mount is unnecessary.
+home_ro_dirs = [".config/gh", ".ssh/known_hosts"]
+
+[env]
+# Pass host-env GitHub tokens through. gh CLI authenticated via
+# `gh auth login --with-token` reads from ~/.config/gh/hosts.yml (mounted
+# above), but users authenticated via the system keyring rely on
+# GH_TOKEN / GITHUB_TOKEN being exported in their shell — the sandbox's
+# default --clearenv would otherwise wipe them. Append-merged with the
+# user's [env].passthrough.
+passthrough = ["GH_TOKEN", "GITHUB_TOKEN"]
+
+[security]
+credential_proxy = false
+# block_git_push stays on by design: users push via `gh` (with a
+# fine-grained token), so the bare-`git push` block is defense-in-depth
+# without blocking real workflows.
+block_git_push = true
+# Documents the hosts gh CLI typically reaches. Only enforced when the
+# user opts into credential_proxy = true on top of permissive — otherwise
+# the proxy is off and there is no allowlist to enforce.
+allow_domains = [
+    "api.github.com",
+    "github.com",
+    "objects.githubusercontent.com",
+]
